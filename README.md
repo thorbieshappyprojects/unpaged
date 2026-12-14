@@ -14,7 +14,8 @@ Apple's on-device text recognition (Vision).
 - Running headers, footers and page numbers removed
 - Two-column pages read left column first, then right
 - On-device OCR for scanned pages
-- Font, size, line spacing, paragraph spacing, column width, margins, alignment, hyphenation, first-line indent
+- Font, size, line spacing, paragraph spacing, margins, alignment, hyphenation, first-line indent
+- Column width in words per line, so it follows the font and size; drag either edge of the text to set it, double-click an edge for 12 words
 - Themes: Automatic, Paper, Sepia, Dusk, Night
 - Contents from the PDF's outline or from detected headings
 - Remembers the reading position of every PDF

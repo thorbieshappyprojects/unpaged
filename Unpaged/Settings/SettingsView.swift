@@ -20,7 +20,7 @@ struct ReadingSettingsForm: View {
             Section {
                 slider("Line spacing", value: $settings.lineSpacing, in: ReadingSettings.lineSpacingRange, step: 0.05, format: "%.2f")
                 slider("Paragraph spacing", value: $settings.paragraphSpacing, in: ReadingSettings.paragraphSpacingRange, step: 0.1, format: "%.1f")
-                slider("Column width", value: $settings.columnWidth, in: ReadingSettings.columnWidthRange, step: 10, format: "%.0f pt")
+                slider("Words per line", value: $settings.wordsPerLine, in: ReadingSettings.wordsPerLineRange, step: 1, format: "%.0f")
                 slider("Margins", value: $settings.margin, in: ReadingSettings.marginRange, step: 4, format: "%.0f pt")
             }
             Section {

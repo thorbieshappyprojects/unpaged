@@ -2,9 +2,24 @@ import AppKit
 import SwiftUI
 
 /// A read-only text view that keeps its text in a centered column of a set width.
+/// Either edge of the column can be dragged to make it narrower or wider, in whole words per line.
 final class ColumnTextView: NSTextView {
     var columnWidth: CGFloat = 680 { didSet { updateInsets() } }
     var margin: CGFloat = 48 { didSet { updateInsets() } }
+    /// The average word width of the body font, to turn a dragged width into words per line.
+    var averageWordWidth: CGFloat = 50
+    /// Called with the new words per line while an edge is dragged.
+    var onWordsPerLineChange: ((Double) -> Void)?
+    /// Runs a change of the column width while keeping the first visible character at the top.
+    var keepingTopCharacter: ((() -> Void) -> Void)?
+
+    private let edgeTolerance: CGFloat = 6
+    private var isNearEdge = false { didSet { if isNearEdge != oldValue { updateGuides() } } }
+    private var isDraggingEdge = false { didSet { if isDraggingEdge != oldValue { updateGuides() } } }
+    private var edgeTrackingArea: NSTrackingArea?
+    /// Thin lines at the column edges, shown while the pointer is near an edge or drags it.
+    /// They sit on the scroll view, above the text, so they stay put while the text scrolls.
+    private lazy var guides = [GuideLine(), GuideLine()]
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
@@ -14,7 +29,112 @@ final class ColumnTextView: NSTextView {
     func updateInsets() {
         let horizontal = max(margin, ((bounds.width - columnWidth) / 2).rounded(.down))
         let inset = NSSize(width: horizontal, height: margin)
-        if textContainerInset != inset { textContainerInset = inset }
+        if textContainerInset != inset {
+            textContainerInset = inset
+            window?.invalidateCursorRects(for: self)
+            updateGuides()
+        }
+    }
+
+    // MARK: - Draggable column edges
+
+    /// Blank space the text container keeps on each side of its lines.
+    private var padding: CGFloat { textContainer?.lineFragmentPadding ?? 0 }
+    /// Where the text visibly starts and ends: the container inset plus the line padding.
+    private var leftEdge: CGFloat { textContainerInset.width + padding }
+    private var rightEdge: CGFloat { bounds.width - textContainerInset.width - padding }
+
+    private func isNearEdge(_ point: NSPoint) -> Bool {
+        abs(point.x - leftEdge) <= edgeTolerance || abs(point.x - rightEdge) <= edgeTolerance
+    }
+
+    private func edgeRects(in rect: NSRect) -> [NSRect] {
+        [leftEdge, rightEdge].map {
+            NSRect(x: $0 - edgeTolerance, y: rect.minY, width: edgeTolerance * 2, height: rect.height)
+        }
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        for rect in edgeRects(in: visibleRect) { addCursorRect(rect, cursor: .resizeLeftRight) }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let edgeTrackingArea { removeTrackingArea(edgeTrackingArea) }
+        let area = NSTrackingArea(
+            rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self, userInfo: nil
+        )
+        addTrackingArea(area)
+        edgeTrackingArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let near = isNearEdge(convert(event.locationInWindow, from: nil))
+        isNearEdge = near
+        if near {
+            NSCursor.resizeLeftRight.set()
+        } else {
+            super.mouseMoved(with: event)
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isNearEdge = false
+        super.mouseExited(with: event)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard isNearEdge(convert(event.locationInWindow, from: nil)) else {
+            super.mouseDown(with: event)
+            return
+        }
+        if event.clickCount == 2 {
+            setWordsPerLine(ColumnMeasure.defaultWords)
+            return
+        }
+        isDraggingEdge = true
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard isDraggingEdge else { return super.mouseDragged(with: event) }
+        NSCursor.resizeLeftRight.set()
+        let point = convert(event.locationInWindow, from: nil)
+        let width = 2 * abs(point.x - bounds.midX) + 2 * padding
+        let words = ColumnMeasure.words(
+            forWidth: width, averageWordWidth: averageWordWidth, maxWidth: bounds.width - 2 * margin
+        )
+        setWordsPerLine(words)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard isDraggingEdge else { return super.mouseUp(with: event) }
+        isDraggingEdge = false
+        isNearEdge = isNearEdge(convert(event.locationInWindow, from: nil))
+    }
+
+    private func setWordsPerLine(_ words: Double) {
+        let width = ColumnMeasure.width(forWords: words, averageWordWidth: averageWordWidth)
+        if width != columnWidth {
+            if let keepingTopCharacter {
+                keepingTopCharacter { self.columnWidth = width }
+            } else {
+                columnWidth = width
+            }
+        }
+        onWordsPerLineChange?(words)
+    }
+
+    private func updateGuides() {
+        let visible = isNearEdge || isDraggingEdge
+        guard let scrollView = enclosingScrollView else { return }
+        for (guide, x) in zip(guides, [leftEdge, rightEdge]) {
+            if guide.superview !== scrollView { scrollView.addSubview(guide) }
+            let point = convert(NSPoint(x: x, y: 0), to: scrollView)
+            guide.frame = NSRect(x: point.x.rounded(.down), y: 0, width: 1, height: scrollView.bounds.height)
+            guide.isHidden = !visible
+        }
     }
 
     /// Reading keys: space and shift-space page, arrows scroll, instead of moving a caret.
@@ -40,6 +160,22 @@ final class ColumnTextView: NSTextView {
         clip.scroll(to: origin)
         enclosingScrollView?.reflectScrolledClipView(clip)
     }
+}
+
+/// A one-point line in the tertiary label color.
+private final class GuideLine: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        isHidden = true
+        autoresizingMask = [.height]
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() { layer?.backgroundColor = NSColor.tertiaryLabelColor.cgColor }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 /// The book text, in an AppKit text view: fast for whole books, with selection, copy, Find
@@ -86,6 +222,14 @@ struct ReaderTextView: NSViewRepresentable {
             context.coordinator, selector: #selector(Coordinator.didScroll(_:)),
             name: NSView.boundsDidChangeNotification, object: scrollView.contentView
         )
+        textView.onWordsPerLineChange = { words in
+            if ReadingSettings.shared.wordsPerLine != words { ReadingSettings.shared.wordsPerLine = words }
+        }
+        textView.keepingTopCharacter = { [weak coordinator = context.coordinator] change in
+            let anchor = coordinator?.topCharacter() ?? 0
+            change()
+            coordinator?.scroll(toCharacter: anchor)
+        }
         context.coordinator.textView = textView
         return scrollView
     }
@@ -108,7 +252,7 @@ struct ReaderTextView: NSViewRepresentable {
                 coordinator.isRestoring = false
                 if firstRender { textView.window?.makeFirstResponder(textView) }
             }
-        } else if textView.columnWidth != CGFloat(style.columnWidth) || textView.margin != CGFloat(style.margin) {
+        } else if textView.columnWidth != style.columnWidth || textView.margin != CGFloat(style.margin) {
             let anchor = coordinator.topCharacter()
             applyLayout(textView, scrollView)
             DispatchQueue.main.async { coordinator.scroll(toCharacter: anchor) }
@@ -127,7 +271,8 @@ struct ReaderTextView: NSViewRepresentable {
     }
 
     private func applyLayout(_ textView: ColumnTextView, _ scrollView: NSScrollView) {
-        textView.columnWidth = CGFloat(style.columnWidth)
+        textView.averageWordWidth = style.averageWordWidth
+        textView.columnWidth = style.columnWidth
         textView.margin = CGFloat(style.margin)
         textView.backgroundColor = style.theme.background
         scrollView.backgroundColor = style.theme.background

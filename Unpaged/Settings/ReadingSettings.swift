@@ -63,7 +63,8 @@ final class ReadingSettings: ObservableObject {
     @Published var fontSize: Double { didSet { save(fontSize, "fontSize") } }
     @Published var lineSpacing: Double { didSet { save(lineSpacing, "lineSpacing") } }
     @Published var paragraphSpacing: Double { didSet { save(paragraphSpacing, "paragraphSpacing") } }
-    @Published var columnWidth: Double { didSet { save(columnWidth, "columnWidth") } }
+    /// The column width, as the number of average words on a line. The width in points follows the font and size.
+    @Published var wordsPerLine: Double { didSet { save(wordsPerLine, "wordsPerLine") } }
     @Published var margin: Double { didSet { save(margin, "margin") } }
     @Published var alignment: TextAlignmentChoice { didSet { save(alignment.rawValue, "alignment") } }
     @Published var hyphenation: Bool { didSet { save(hyphenation, "hyphenation") } }
@@ -73,18 +74,32 @@ final class ReadingSettings: ObservableObject {
     static let fontSizeRange: ClosedRange<Double> = 11...40
     static let lineSpacingRange: ClosedRange<Double> = 1.0...2.2
     static let paragraphSpacingRange: ClosedRange<Double> = 0...2
-    static let columnWidthRange: ClosedRange<Double> = 360...1200
+    static let wordsPerLineRange = ColumnMeasure.wordsRange
+    static let defaultWordsPerLine = ColumnMeasure.defaultWords
     static let marginRange: ClosedRange<Double> = 8...160
 
     private let defaults = UserDefaults.standard
 
     private init() {
         let d = UserDefaults.standard
-        fontFamily = d.string(forKey: "fontFamily") ?? Self.systemSerif
-        fontSize = d.object(forKey: "fontSize") as? Double ?? 19
+        let family = d.string(forKey: "fontFamily") ?? Self.systemSerif
+        let size = d.object(forKey: "fontSize") as? Double ?? 19
+        fontFamily = family
+        fontSize = size
         lineSpacing = d.object(forKey: "lineSpacing") as? Double ?? 1.45
         paragraphSpacing = d.object(forKey: "paragraphSpacing") as? Double ?? 0.7
-        columnWidth = d.object(forKey: "columnWidth") as? Double ?? 680
+        if let words = d.object(forKey: "wordsPerLine") as? Double {
+            wordsPerLine = words
+        } else if let points = d.object(forKey: "columnWidth") as? Double {
+            // Settings from before words per line: keep about the same width.
+            let average = ReadingStyle.averageWordWidth(fontFamily: family, fontSize: size)
+            let words = ColumnMeasure.words(forWidth: CGFloat(points), averageWordWidth: average)
+            wordsPerLine = words
+            d.set(words, forKey: "wordsPerLine")
+            d.removeObject(forKey: "columnWidth")
+        } else {
+            wordsPerLine = Self.defaultWordsPerLine
+        }
         margin = d.object(forKey: "margin") as? Double ?? 48
         alignment = TextAlignmentChoice(rawValue: d.string(forKey: "alignment") ?? "") ?? .left
         hyphenation = d.object(forKey: "hyphenation") as? Bool ?? true
@@ -101,7 +116,7 @@ final class ReadingSettings: ObservableObject {
         fontSize = 19
         lineSpacing = 1.45
         paragraphSpacing = 0.7
-        columnWidth = 680
+        wordsPerLine = Self.defaultWordsPerLine
         margin = 48
         alignment = .left
         hyphenation = true
@@ -116,7 +131,7 @@ final class ReadingSettings: ObservableObject {
     var style: ReadingStyle {
         ReadingStyle(
             fontFamily: fontFamily, fontSize: fontSize, lineSpacing: lineSpacing,
-            paragraphSpacing: paragraphSpacing, columnWidth: columnWidth, margin: margin,
+            paragraphSpacing: paragraphSpacing, wordsPerLine: wordsPerLine, margin: margin,
             alignment: alignment, hyphenation: hyphenation, firstLineIndent: firstLineIndent, theme: theme
         )
     }
@@ -146,7 +161,7 @@ struct ReadingStyle: Equatable {
     var fontSize: Double
     var lineSpacing: Double
     var paragraphSpacing: Double
-    var columnWidth: Double
+    var wordsPerLine: Double
     var margin: Double
     var alignment: TextAlignmentChoice
     var hyphenation: Bool
@@ -158,7 +173,34 @@ struct ReadingStyle: Equatable {
         [fontFamily, fontSize, lineSpacing, paragraphSpacing, alignment.rawValue, hyphenation, firstLineIndent, theme.rawValue]
     }
 
+    /// The width of the text column in points: words per line times the average word width of the body font.
+    var columnWidth: CGFloat {
+        ColumnMeasure.width(forWords: wordsPerLine, averageWordWidth: averageWordWidth)
+    }
+
+    var averageWordWidth: CGFloat {
+        Self.averageWordWidth(fontFamily: fontFamily, fontSize: fontSize)
+    }
+
+    nonisolated(unsafe) private static var wordWidthCache: [String: CGFloat] = [:]
+
+    /// The width of an average English word and its space in the body font, measured once per font and size.
+    static func averageWordWidth(fontFamily: String, fontSize: Double) -> CGFloat {
+        let key = "\(fontFamily)|\(fontSize)"
+        if let cached = wordWidthCache[key] { return cached }
+        let font = font(family: fontFamily, size: CGFloat(fontSize))
+        let sample = ColumnMeasure.sampleText
+        let width = NSAttributedString(string: sample, attributes: [.font: font]).size().width
+        let average = ColumnMeasure.averageWordWidth(sampleWidth: width, wordCount: ColumnMeasure.wordCount(sample))
+        wordWidthCache[key] = average
+        return average
+    }
+
     func font(size: CGFloat, bold: Bool = false) -> NSFont {
+        Self.font(family: fontFamily, size: size, bold: bold)
+    }
+
+    static func font(family fontFamily: String, size: CGFloat, bold: Bool = false) -> NSFont {
         var font: NSFont
         switch fontFamily {
         case ReadingSettings.systemFont:
@@ -175,5 +217,38 @@ struct ReadingStyle: Equatable {
             font = NSFont(descriptor: descriptor, size: size) ?? NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask)
         }
         return font
+    }
+}
+
+/// Converts between a column width in points and a number of words per line.
+enum ColumnMeasure {
+    static let wordsRange: ClosedRange<Double> = 5...30
+    static let defaultWords: Double = 12
+
+    /// Ordinary English prose, with a trailing space so every word is measured with its space.
+    static let sampleText = "Reading is a conversation between the page and the mind, and a good line of text lets the eye travel without effort from one word to the next. "
+
+    static func wordCount(_ text: String) -> Int {
+        text.split(whereSeparator: \.isWhitespace).count
+    }
+
+    static func averageWordWidth(sampleWidth: CGFloat, wordCount: Int) -> CGFloat {
+        wordCount > 0 ? sampleWidth / CGFloat(wordCount) : sampleWidth
+    }
+
+    static func width(forWords words: Double, averageWordWidth: CGFloat) -> CGFloat {
+        (CGFloat(words) * averageWordWidth).rounded()
+    }
+
+    /// Whole words per line for a width, within the allowed range and, if given, no wider than `maxWidth`.
+    static func words(
+        forWidth width: CGFloat, averageWordWidth: CGFloat, maxWidth: CGFloat? = nil,
+        range: ClosedRange<Double> = wordsRange
+    ) -> Double {
+        guard averageWordWidth > 0 else { return range.lowerBound }
+        var upper = range.upperBound
+        if let maxWidth { upper = min(upper, (Double(maxWidth / averageWordWidth)).rounded(.down)) }
+        let words = Double(width / averageWordWidth).rounded()
+        return max(range.lowerBound, min(upper, words))
     }
 }

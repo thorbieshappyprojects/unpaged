@@ -47,7 +47,8 @@ Scanned PDFs work too. Pages without a text layer are read with Apple's text rec
 Private by design. Unpaged has no network access at all: the app is sandboxed without the permission to connect to the internet. There are no accounts, no analytics and no tracking. Your PDFs and their text never leave your Mac.
 
 - Reflows any PDF with a text layer, and scanned pages with on-device text recognition
-- Fonts, size, line and paragraph spacing, column width, margins, justification and hyphenation
+- Fonts, size, line and paragraph spacing, margins, justification and hyphenation
+- Set the line length in words per line, or drag the edges of the text
 - Paper, sepia, dusk and night themes, or follow the system
 - Contents from the PDF's outline or its headings
 - Remembers where you stopped in every PDF

@@ -21,7 +21,9 @@ The app declares no encryption beyond the system's (`ITSAppUsesNonExemptEncrypti
 privacy manifest (`Unpaged/Resources/PrivacyInfo.xcprivacy`): no tracking, no data collected,
 UserDefaults for its own settings and reading positions.
 
-Builds so far: none.
+Builds so far:
+
+- 1.0 (1), 2026-12-15, first TestFlight build: reflow, OCR, reading settings, words per line and draggable column edges.
 
 ## Store listing (draft)
 
